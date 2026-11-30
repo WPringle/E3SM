@@ -1780,6 +1780,9 @@ contains
           zDrag_max = config_loglaw_layer_depth_max
           implicitCd_max = config_loglaw_bottom_drag_max
           bottom_roughness = config_loglaw_bottom_roughness
+          if (config_use_implicit_top_drag) then
+            implicitTopDragCoef = config_implicit_top_drag_coeff
+          endif
 
         case ('spatially-variable')
           dragType = dragTypeVariable
