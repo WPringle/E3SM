@@ -424,6 +424,11 @@
 <config_use_tidal_potential_forcing_P1>.true.</config_use_tidal_potential_forcing_P1>
 <config_tidal_potential_ramp>10.0</config_tidal_potential_ramp>
 <config_self_attraction_and_loading_beta>0.09</config_self_attraction_and_loading_beta>
+<config_use_full_tidal_potential_forcing>.false.</config_use_full_tidal_potential_forcing>
+<config_full_tidal_potential_order>2</config_full_tidal_potential_order>
+<config_full_tidal_potential_include_nutation>.true.</config_full_tidal_potential_include_nutation>
+<config_full_tidal_potential_k2>0.302</config_full_tidal_potential_k2>
+<config_full_tidal_potential_h2>0.609</config_full_tidal_potential_h2>
 
 <!-- frazil_ice -->
 <config_use_frazil_ice_formation>.true.</config_use_frazil_ice_formation>

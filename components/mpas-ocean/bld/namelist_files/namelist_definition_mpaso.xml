@@ -1552,6 +1552,46 @@ Valid values: 0.0 to turn off, 0.09 is typical value to use for scalar approxima
 Default: Defined in namelist_defaults.xml
 </entry>
 
+<entry id="config_use_full_tidal_potential_forcing" type="logical"
+	category="tidal_potential_forcing" group="tidal_potential_forcing">
+Controls if the full lunar-solar tidal potential is used instead of the 8 major constituent approach.
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_full_tidal_potential_order" type="integer"
+	category="tidal_potential_forcing" group="tidal_potential_forcing">
+Order of approximation for the full tidal potential: 2 (P2 only), 3 (P2 and P3), or any integer >= 4 (exact Proudman formulation).
+
+Valid values: 2, 3, or any integer >= 4
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_full_tidal_potential_include_nutation" type="logical"
+	category="tidal_potential_forcing" group="tidal_potential_forcing">
+Controls whether nutation correction is included in the full tidal potential calculation.
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_full_tidal_potential_k2" type="real"
+	category="tidal_potential_forcing" group="tidal_potential_forcing">
+k2 Love number for the full tidal potential calculation.
+
+Valid values: Any positive real number
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_full_tidal_potential_h2" type="real"
+	category="tidal_potential_forcing" group="tidal_potential_forcing">
+h2 Love number for the full tidal potential calculation.
+
+Valid values: Any positive real number
+Default: Defined in namelist_defaults.xml
+</entry>
+
 
 <!-- frazil_ice -->
 
