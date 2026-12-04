@@ -74,6 +74,9 @@ module ocn_diagnostics_variables
    real (kind=RKIND), dimension(:), pointer :: pressureAdjustedSSH
    real (kind=RKIND), dimension(:), pointer :: pgf_sal
    real (kind=RKIND), dimension(:), pointer :: temp_twd
+   real (kind=RKIND), dimension(:), pointer :: bottomDragEnergyLoss
+   real (kind=RKIND), dimension(:), pointer :: topDragEnergyLoss
+   real (kind=RKIND), dimension(:), pointer :: topoWaveDragEnergyLoss
    real (kind=RKIND), dimension(:), pointer :: normalCoeffTWD 
    real (kind=RKIND), dimension(:), pointer :: tangentialCoeffTWD 
    real (kind=RKIND), dimension(:), pointer :: topographicWaveDrag
@@ -119,6 +122,7 @@ module ocn_diagnostics_variables
    real (kind=RKIND), dimension(:), pointer :: topo_buoyancy_N1V
    real (kind=RKIND), dimension(:), pointer :: topo_buoyancy_N1B
    real (kind=RKIND), dimension(:), pointer :: bathy_stddev
+   real (kind=RKIND), dimension(:), pointer :: bottomRoughness
    real (kind=RKIND), dimension(:), pointer :: bed_slope_edges
    real (kind=RKIND), dimension(:), pointer :: lonGradEdge
    real (kind=RKIND), dimension(:), pointer :: latGradEdge
@@ -447,6 +451,19 @@ contains
                   'pgf_sal', &
                    pgf_sal)
       end if
+      if (config_use_variable_loglaw_roughness) then
+         call mpas_pool_get_array(diagnosticsPool, 'bottomRoughness', bottomRoughness)
+      end if
+      call mpas_pool_get_array(diagnosticsPool, &
+               'bottomDragEnergyLoss', bottomDragEnergyLoss)
+      call mpas_pool_get_array(diagnosticsPool, &
+               'topDragEnergyLoss', topDragEnergyLoss)
+      call mpas_pool_get_array(diagnosticsPool, &
+               'topoWaveDragEnergyLoss', topoWaveDragEnergyLoss)
+      bottomDragEnergyLoss(:) = 0.0_RKIND
+      topDragEnergyLoss(:) = 0.0_RKIND
+      topoWaveDragEnergyLoss(:) = 0.0_RKIND
+
       if (config_use_topographic_wave_drag) then
          call mpas_pool_get_array(diagnosticsPool, &
                   'temp_twd', &
@@ -810,6 +827,8 @@ contains
       end if
 
       ! Copy diagnostic variables to accelerator
+      !$acc enter data copyin(bottomDragEnergyLoss, topDragEnergyLoss, &
+      !$acc                   topoWaveDragEnergyLoss)
       if ( trim(config_land_ice_flux_mode) /= 'off' ) then
          !$acc enter data create(                                 &
          !$acc                   topDrag,                         &
@@ -1071,6 +1090,8 @@ contains
       err = 0
 
       ! Remove data from the device
+      !$acc exit data delete(bottomDragEnergyLoss, topDragEnergyLoss, &
+      !$acc                  topoWaveDragEnergyLoss)
       if ( trim(config_land_ice_flux_mode) /= 'off' ) then
          !$acc exit data delete(                                  &
          !$acc                   topDrag,                         &
@@ -1441,6 +1462,9 @@ contains
       if ( config_use_self_attraction_loading ) then
          nullify(pgf_sal)
       end if
+      nullify(bottomDragEnergyLoss)
+      nullify(topDragEnergyLoss)
+      nullify(topoWaveDragEnergyLoss)
       if ( config_use_topographic_wave_drag) then
          nullify(temp_twd)
          nullify(temp_twd_band)

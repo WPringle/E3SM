@@ -74,6 +74,7 @@ module ocn_vmix
    logical :: velVmixOn, tracerVmixOn
    real (kind=RKIND) :: implicitBottomDragCoef, implicitTopDragCoef
    real (kind=RKIND) :: bottom_roughness, implicitCd_min, implicitCd_max, zDrag_max
+   logical :: useVariableRoughness   ! config_use_variable_loglaw_roughness
 
    integer :: &
       dragType   ! id for pressure gradient method selected
@@ -1041,6 +1042,8 @@ contains
 
       real (kind=RKIND) :: von_karman, von_karman_sq
       real (kind=RKIND) :: kineticEnergyTopOfEdge, zMidEdge
+      real (kind=RKIND) :: eBot, speed
+      real (kind=RKIND) :: z0Edge
       integer :: iCell
 
       err = 0
@@ -1056,8 +1059,10 @@ contains
 
       !$acc parallel loop present(maxLevelEdgeTop, minLevelEdgeBot, cellsOnEdge, &
       !$acc    layerThickEdgeMean, layerThickEdgeDrag, vertViscTopOfEdge, normalVelocity, &
-      !$acc    kineticEnergyCell, bottomDepth, landIceEdgeFraction) &
-      !$acc    private(Nsurf, N, cell1, cell2, CdTemp, A, bTemp, C, m, rTemp, k)
+      !$acc    kineticEnergyCell, bottomDepth, landIceEdgeFraction, &
+      !$acc    bottomDragEnergyLoss, topDragEnergyLoss) &
+      !$acc    private(Nsurf, N, cell1, cell2, CdTemp, A, bTemp, C, m, rTemp, k, &
+      !$acc            eBot, speed, z0Edge)
 #else
       !$omp do schedule(runtime)
 #endif
@@ -1069,6 +1074,13 @@ contains
          cell1 = cellsOnEdge(1,iEdge)
          cell2 = cellsOnEdge(2,iEdge)
 
+         ! roughness length: per-cell field, or the scalar
+         if (useVariableRoughness) then
+           z0Edge = 0.5_RKIND*(bottomRoughness(cell1) + bottomRoughness(cell2))
+         else
+           z0Edge = bottom_roughness
+         end if
+
          CdTemp = 0.0_RKIND
          do k = N, Nsurf, -1
            zMidEdge = 0.5_RKIND * (bottomDepth(cell1) + bottomDepth(cell2) + zMid(k,cell1) + zMid(k,cell2))
@@ -1077,7 +1089,7 @@ contains
                         max(implicitCd_min, &
                             von_karman_sq / &
                             (log(1.0_RKIND + &
-                                 (zMidEdge/bottom_roughness)))**2))
+                                 (zMidEdge/z0Edge)))**2))
          enddo
 
          ! one active layer
@@ -1094,7 +1106,7 @@ contains
                                                     kineticEnergyCell(k-1,cell1) + kineticEnergyCell(k-1,cell2))
               vertViscTopOfEdge(k,iEdge) = max(vertViscTopOfEdge(k,iEdge), &
                                                sqrt(CdTemp(k) * kineticEnergyTopOfEdge) * &
-                                               von_karman * (zMidEdge + bottom_roughness) &
+                                               von_karman * (zMidEdge + z0Edge) &
                                               )
            enddo
            ! tridiagonal matrix algorithm
@@ -1145,6 +1157,39 @@ contains
            normalVelocity(N+1:nVertLevels,iEdge) = 0.0_RKIND
 
          endif ! one active layer
+
+         ! Energy removed by the drag terms this step, per unit area [W m^-2],
+         ! for the harmonicAnalysis energy budget. Each drag term above is an
+         ! acceleration Cd |u| u / h applied implicitly, so the work it does on
+         ! a layer is rho0 * h * Cd |u| u / h * u. |u| is the same
+         ! sqrt(KE1 + KE2) the solve uses and u is the updated velocity, so the
+         ! loss matches what the implicit update actually removed. The bottom
+         ! layer's drag is divided by layerThickEdgeDrag but its momentum is
+         ! carried by layerThickEdgeMean, hence the ratio for k = N.
+         eBot = 0.0_RKIND
+         do k = Nsurf, N
+           if (CdTemp(k) > 0.0_RKIND) then
+             speed = sqrt(kineticEnergyCell(k,cell1) + kineticEnergyCell(k,cell2))
+             if (k == N) then
+               eBot = eBot + CdTemp(k) * speed * normalVelocity(k,iEdge)**2 &
+                    * layerThickEdgeMean(k,iEdge) / layerThickEdgeDrag(k,iEdge)
+             else
+               eBot = eBot + CdTemp(k) * speed * normalVelocity(k,iEdge)**2
+             end if
+           end if
+         end do
+         bottomDragEnergyLoss(iEdge) = rho_sw * eBot
+         speed = sqrt(kineticEnergyCell(Nsurf,cell1) + kineticEnergyCell(Nsurf,cell2))
+         topDragEnergyLoss(iEdge) = rho_sw * implicitTopDragCoef * landIceEdgeFraction(iEdge) &
+              * speed * normalVelocity(Nsurf,iEdge)**2
+         if (N == Nsurf) then
+           ! single layer: the top drag also divides by layerThickEdgeDrag
+           topDragEnergyLoss(iEdge) = topDragEnergyLoss(iEdge) &
+              * layerThickEdgeMean(N,iEdge) / layerThickEdgeDrag(N,iEdge)
+         end if
+        else
+         bottomDragEnergyLoss(iEdge) = 0.0_RKIND
+         topDragEnergyLoss(iEdge) = 0.0_RKIND
         end if
       end do
 #ifndef MPAS_OPENACC
@@ -1729,6 +1774,7 @@ contains
 
       implicitBottomDragCoef = 0.0_RKIND
       implicitTopDragCoef = 0.0_RKIND
+      useVariableRoughness = .false.
 
       if (config_use_implicit_top_drag .and. &
           .not. trim(config_bottom_drag_mode) == 'implicit') then
@@ -1780,6 +1826,7 @@ contains
           zDrag_max = config_loglaw_layer_depth_max
           implicitCd_max = config_loglaw_bottom_drag_max
           bottom_roughness = config_loglaw_bottom_roughness
+          useVariableRoughness = config_use_variable_loglaw_roughness
           if (config_use_implicit_top_drag) then
             implicitTopDragCoef = config_implicit_top_drag_coeff
           endif

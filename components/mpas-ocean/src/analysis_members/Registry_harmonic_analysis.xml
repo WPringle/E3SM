@@ -31,6 +31,10 @@
 			description="Logical flag determining if an analysis member write occurs on start-up."
 			possible_values=".true. or .false."
 		/>
+		<nml_option name="config_AM_harmonicAnalysis_energy_budget" type="logical" default_value=".false."
+			description="If true, also harmonically analyse the barotropic velocity (edges), the total tidal forcing height (equilibrium tide with body-tide factor plus self-attraction and loading, cells) and the baroclinic bottom pressure (cells), and accumulate the time-mean bottom-drag, top-drag and topographic-wave-drag energy losses over the analysis window. These are the inputs for a per-constituent tidal energy budget (flux, work, dissipation, conversion). Off by default: the extra accumulators add two cell fields and one edge field of 2*nConstituents reals each to the restart."
+			possible_values=".true. or .false."
+		/>
 		<nml_option name="config_AM_harmonicAnalysis_use_M2" type="logical" default_value=".true."
 			description="Controls if M2 constituent is used in harmonic analysis"
 			possible_values=".true. or .false."
@@ -66,6 +70,7 @@
 	</nml_record>
 	<packages>
 		<package name="harmonicAnalysisAMPKG" description="This package includes variables required for the harmonicAnalysis analysis member."/>
+		<package name="harmonicAnalysisEnergyPKG" description="Energy-budget fields of the harmonicAnalysis analysis member, active when config_AM_harmonicAnalysis_energy_budget is true."/>
 	</packages>
 	<var_struct name="harmonicAnalysisAM" time_levs="1" packages="harmonicAnalysisAMPKG">
 		<var name="nAnalysisConstituents" type="integer" dimensions="Time"
@@ -143,6 +148,79 @@
 		<var name="P1Phase" type="real" dimensions="nCells Time" units="deg"
 			description="Phase of P1 tidal constituent at each cell center"
 		/>
+		<!-- Energy-budget accumulators and results (harmonicAnalysisEnergyPKG) -->
+		<var name="velocityRHSVector" type="real" dimensions="maxTidalConstituentsX2 nEdges Time" units="m s^-1"
+			description="Least-squares right-hand side for normalBarotropicVelocity"
+			packages="harmonicAnalysisEnergyPKG"
+		/>
+		<var name="forcingRHSVector" type="real" dimensions="maxTidalConstituentsX2 nCells Time" units="m"
+			description="Least-squares right-hand side for the tidal forcing height"
+			packages="harmonicAnalysisEnergyPKG"
+		/>
+		<var name="bottomPressureRHSVector" type="real" dimensions="maxTidalConstituentsX2 nCells Time" units="m"
+			description="Least-squares right-hand side for the baroclinic bottom pressure"
+			packages="harmonicAnalysisEnergyPKG"
+		/>
+		<var name="baroclinicBottomPressureInit" type="real" dimensions="nCells" units="m"
+			description="Internal-tide bottom pressure head at the first sample, subtracted before analysis, as sshInit is for SSH"
+			packages="harmonicAnalysisEnergyPKG"
+		/>
+		<var name="tidalForcingInit" type="real" dimensions="nCells" units="m"
+			description="Tidal forcing height at the first sample, subtracted before analysis. pgf_sal carries a large static part (self-attraction of the mean sea level and ice-shelf load, order 1 m), which the fit, having no mean term, would otherwise leak into each constituent at about c/(pi N)."
+			packages="harmonicAnalysisEnergyPKG"
+		/>
+		<var name="energyLossSampleCount" type="real" dimensions="Time" units="unitless"
+			description="Number of samples accumulated into the energy-loss sums"
+			packages="harmonicAnalysisEnergyPKG"
+		/>
+		<var name="bottomDragEnergyLossSum" type="real" dimensions="nEdges Time" units="W m^-2"
+			description="Running sum of bottomDragEnergyLoss over the analysis window"
+			packages="harmonicAnalysisEnergyPKG"
+		/>
+		<var name="topDragEnergyLossSum" type="real" dimensions="nEdges Time" units="W m^-2"
+			description="Running sum of topDragEnergyLoss over the analysis window"
+			packages="harmonicAnalysisEnergyPKG"
+		/>
+		<var name="topoWaveDragEnergyLossSum" type="real" dimensions="nEdges Time" units="W m^-2"
+			description="Running sum of topoWaveDragEnergyLoss over the analysis window"
+			packages="harmonicAnalysisEnergyPKG"
+		/>
+		<var name="barotropicVelocityAmplitude" type="real" dimensions="maxTidalConstituents nEdges Time" units="m s^-1"
+			description="Amplitude of each constituent of normalBarotropicVelocity (positive in the edge normal direction)"
+			packages="harmonicAnalysisEnergyPKG"
+		/>
+		<var name="barotropicVelocityPhase" type="real" dimensions="maxTidalConstituents nEdges Time" units="deg"
+			description="Greenwich phase lag of each constituent of normalBarotropicVelocity"
+			packages="harmonicAnalysisEnergyPKG"
+		/>
+		<var name="tidalForcingAmplitude" type="real" dimensions="maxTidalConstituents nCells Time" units="m"
+			description="Amplitude of each constituent of the tidal forcing height, tidalPotentialEta plus SAL (pgf_sal, or the scalar beta term)"
+			packages="harmonicAnalysisEnergyPKG"
+		/>
+		<var name="tidalForcingPhase" type="real" dimensions="maxTidalConstituents nCells Time" units="deg"
+			description="Greenwich phase lag of each constituent of the tidal forcing height"
+			packages="harmonicAnalysisEnergyPKG"
+		/>
+		<var name="baroclinicBottomPressureAmplitude" type="real" dimensions="maxTidalConstituents nCells Time" units="m"
+			description="Amplitude of each constituent of the internal-tide bottom pressure head (perturbation pressure over rho0 g): hydrostatic head of the potential-density anomaly at the bed minus its depth mean, with the barotropic z-star stretching removed (Kang and Fringer 2012). Conversion C = rho0 g times the mean of this head times w_b, with w_b = -u.grad(H)."
+			packages="harmonicAnalysisEnergyPKG"
+		/>
+		<var name="baroclinicBottomPressurePhase" type="real" dimensions="maxTidalConstituents nCells Time" units="deg"
+			description="Greenwich phase lag of each constituent of the baroclinic bottom pressure head"
+			packages="harmonicAnalysisEnergyPKG"
+		/>
+		<var name="bottomDragEnergyLossMean" type="real" dimensions="nEdges Time" units="W m^-2"
+			description="Time-mean bottom-drag energy loss over the analysis window, all frequencies"
+			packages="harmonicAnalysisEnergyPKG"
+		/>
+		<var name="topDragEnergyLossMean" type="real" dimensions="nEdges Time" units="W m^-2"
+			description="Time-mean ice-shelf top-drag energy loss over the analysis window, all frequencies"
+			packages="harmonicAnalysisEnergyPKG"
+		/>
+		<var name="topoWaveDragEnergyLossMean" type="real" dimensions="nEdges Time" units="W m^-2"
+			description="Time-mean topographic-wave-drag energy loss over the analysis window"
+			packages="harmonicAnalysisEnergyPKG"
+		/>
 	</var_struct>
 	<streams>
 		<stream name="harmonicAnalysisRestart"
@@ -160,6 +238,15 @@
 		    <var name="sshInit"/>
 			<var name="leastSquaresLHSMatrix"/>
 			<var name="leastSquaresRHSVector"/>
+			<var name="velocityRHSVector"/>
+			<var name="forcingRHSVector"/>
+			<var name="bottomPressureRHSVector"/>
+			<var name="baroclinicBottomPressureInit"/>
+			<var name="tidalForcingInit"/>
+			<var name="energyLossSampleCount"/>
+			<var name="bottomDragEnergyLossSum"/>
+			<var name="topDragEnergyLossSum"/>
+			<var name="topoWaveDragEnergyLossSum"/>
 		</stream>
 		<stream name="harmonicAnalysisOutput" type="output"
 				mode="forward;analysis"
@@ -191,5 +278,14 @@
 			<var name="Q1Phase"/>
 			<var name="P1Amplitude"/>
 			<var name="P1Phase"/>
+			<var name="barotropicVelocityAmplitude"/>
+			<var name="barotropicVelocityPhase"/>
+			<var name="tidalForcingAmplitude"/>
+			<var name="tidalForcingPhase"/>
+			<var name="baroclinicBottomPressureAmplitude"/>
+			<var name="baroclinicBottomPressurePhase"/>
+			<var name="bottomDragEnergyLossMean"/>
+			<var name="topDragEnergyLossMean"/>
+			<var name="topoWaveDragEnergyLossMean"/>
 		</stream>
 	</streams>

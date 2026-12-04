@@ -900,6 +900,7 @@ add_default($nl, 'config_implicit_bottom_drag_type');
 add_default($nl, 'config_implicit_constant_bottom_drag_coeff');
 add_default($nl, 'config_use_implicit_top_drag');
 add_default($nl, 'config_implicit_top_drag_coeff');
+add_default($nl, 'config_use_variable_loglaw_roughness');
 add_default($nl, 'config_loglaw_bottom_roughness');
 add_default($nl, 'config_loglaw_layer_depth_max');
 add_default($nl, 'config_loglaw_bottom_drag_min');
@@ -1866,6 +1867,7 @@ add_default($nl, 'config_AM_harmonicAnalysis_use_K1');
 add_default($nl, 'config_AM_harmonicAnalysis_use_O1');
 add_default($nl, 'config_AM_harmonicAnalysis_use_Q1');
 add_default($nl, 'config_AM_harmonicAnalysis_use_P1');
+add_default($nl, 'config_AM_harmonicAnalysis_energy_budget');
 
 ########################################
 # Namelist group: AM_conservationCheck #

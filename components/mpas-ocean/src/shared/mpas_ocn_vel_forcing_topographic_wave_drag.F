@@ -167,6 +167,7 @@ contains
       real (kind=RKIND) :: Nb, N2b, dragVel, dragRate, uDrag, thickSum
       real (kind=RKIND) :: f2, alphaIW, gam, edgeDepth, dragRateMax
       real (kind=RKIND) :: omega2, sumCu, sumC, bandScale, dragAccel
+      real (kind=RKIND) :: transportSum
 
       err = 0
       if ( .not. topographicWaveDragOn ) return
@@ -186,10 +187,11 @@ contains
       !$omp    private(k, kmin, kmax, kTop, cell1, cell2, iBand, &
       !$omp            Nb, N2b, dragVel, dragRate, uDrag, thickSum, &
       !$omp            f2, alphaIW, gam, edgeDepth, &
-      !$omp            omega2, sumCu, sumC, bandScale, dragAccel) &
+      !$omp            omega2, sumCu, sumC, bandScale, dragAccel, transportSum) &
       !$omp    reduction(+:nClamped, nEvanescent)
       do iEdge = 1, nEdgesOwned
 
+         topoWaveDragEnergyLoss(iEdge) = 0.0_RKIND
          kmax = maxLevelEdgeTop(iEdge)
          if (kmax < 1) cycle
          if (topographicWaveDrag(iEdge) == 0.0_RKIND) then
@@ -331,6 +333,15 @@ contains
          do k = kTop, kmax
             tend(k,iEdge) = tend(k,iEdge) - dragAccel
          end do
+
+         ! Energy removed per unit area [W m^-2] for the harmonicAnalysis
+         ! energy budget: the same deceleration on every layer in the band,
+         ! times that layer's transport.
+         transportSum = 0.0_RKIND
+         do k = kTop, kmax
+            transportSum = transportSum + layerThickEdgeMean(k,iEdge)*normalVelocity(k,iEdge)
+         end do
+         topoWaveDragEnergyLoss(iEdge) = rho_sw * dragAccel * transportSum
 
          ! Depth-integrated momentum sink per unit density [m^2 s^-2], summed
          ! over bands and including any clamping, so it reports what was

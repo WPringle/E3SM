@@ -1919,6 +1919,14 @@ Valid values: any positive real, typically 1.0e-3
 Default: Defined in namelist_defaults.xml
 </entry>
 
+<entry id="config_use_variable_loglaw_roughness" type="logical"
+	category="bottom_drag" group="bottom_drag">
+If true, the log-law bottom drag uses the per-cell roughness bottomRoughness read from bottom_roughness.nc in RUNDIR instead of config_loglaw_bottom_roughness.
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
 <entry id="config_loglaw_bottom_roughness" type="real"
 	category="bottom_drag" group="bottom_drag">
 Bottom roughness, $z_0$, in meters.
@@ -6797,6 +6805,14 @@ Default: Defined in namelist_defaults.xml
 <entry id="config_AM_harmonicAnalysis_use_Q1" type="logical"
 	category="AM_harmonicAnalysis" group="AM_harmonicAnalysis">
 Controls if Q1 constituent is used in harmonic analysis
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_AM_harmonicAnalysis_energy_budget" type="logical"
+	category="AM_harmonicAnalysis" group="AM_harmonicAnalysis">
+If true, also harmonically analyse the barotropic velocity, the tidal forcing height and the baroclinic bottom pressure, and accumulate the time-mean drag energy losses, for a per-constituent tidal energy budget.
 
 Valid values: .true. or .false.
 Default: Defined in namelist_defaults.xml

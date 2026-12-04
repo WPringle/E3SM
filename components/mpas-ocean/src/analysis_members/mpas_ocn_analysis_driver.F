@@ -226,6 +226,16 @@ contains
          end if
       end do
 
+      ! Optional energy-budget fields of the harmonicAnalysis AM
+      call mpas_pool_get_config(configPool, 'config_AM_harmonicAnalysis_enable', config_AM_enable)
+      if ( config_AM_enable ) then
+         call mpas_pool_get_config(configPool, 'config_AM_harmonicAnalysis_energy_budget', config_AM_enable)
+         if ( config_AM_enable ) then
+            call mpas_pool_get_package(packagePool, 'harmonicAnalysisEnergyPKGActive', AMPackageActive)
+            AMPackageActive = .true.
+         end if
+      end if
+
    end subroutine ocn_analysis_setup_packages!}}}
 
 !***********************************************************************

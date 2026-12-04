@@ -19,6 +19,17 @@
 !>  of the sea-surface-height timeseries into an amplitude and phase for a 
 !>  given number of tidal constituents.
 !>
+!>  With config_AM_harmonicAnalysis_energy_budget it also analyses, with the
+!>  same least-squares system and therefore the same constituents and phase
+!>  convention, the barotropic velocity on edges, the total tidal forcing height
+!>  (tidalPotentialEta plus self-attraction and loading) and the baroclinic
+!>  bottom pressure head on cells, and accumulates the time-mean drag energy
+!>  losses. From these the energy flux P = rho g H <u eta>, the work by the tidal
+!>  force W = rho g <U . grad(eta_F)>, the dissipation D = W - div P and the
+!>  barotropic-to-baroclinic conversion <p'_b w_b> follow offline per constituent.
+!>  The fits have no mean term, as for SSH: a constant offset c leaks into each
+!>  constituent at about c/(pi N) for N cycles in the window.
+!>
 !>  The subroutines that compute the harmonic decomposition are taken from the
 !>  ADCIRC model developed by R.A. Luettich, Jr. (University of North Carolina at Chapel Hill)
 !>  and J.J. Westerink (University of Notre Dame). 
@@ -36,6 +47,7 @@ module ocn_harmonic_analysis
    use ocn_constants
    use ocn_config
    use ocn_diagnostics_variables
+   use ocn_mesh, only: minLevelCell, maxLevelCell
    use ocn_vel_tidal_potential, only: char_array,tidal_constituent_factors
 
    implicit none
@@ -67,6 +79,7 @@ module ocn_harmonic_analysis
 
    type(char_array), dimension(37) :: constituentList
    integer :: leastSquaresSolution
+   logical :: energyBudgetOn   ! config_AM_harmonicAnalysis_energy_budget
 
 !***********************************************************************
 
@@ -138,9 +151,16 @@ contains
       type (MPAS_Time_Type) :: refTime
       integer :: iCon, iCell
 
+      real (kind=RKIND), dimension(:,:), pointer :: velocityRHSVector, forcingRHSVector
+      real (kind=RKIND), dimension(:,:), pointer :: bottomPressureRHSVector
+      real (kind=RKIND), dimension(:),   pointer :: bottomDragEnergyLossSum, topDragEnergyLossSum
+      real (kind=RKIND), dimension(:),   pointer :: topoWaveDragEnergyLossSum
+      real (kind=RKIND), pointer :: energyLossSampleCount
+
       err = 0
 
       leastSquaresSolution = 0
+      energyBudgetOn = config_AM_harmonicAnalysis_energy_budget
 
       dminfo = domain % dminfo
 
@@ -233,6 +253,31 @@ contains
            do iCell = 1,nCellSSolve
              sshInit(iCell) = ssh(iCell)
            end do
+         end if
+
+         ! Energy-budget accumulators follow the same rule. The baroclinic
+         ! bottom pressure reference is set at the first sample instead (see
+         ! ocn_compute_harmonic_analysis), since density may not be diagnosed
+         ! yet here; energyLossSampleCount = 0 marks it as unset.
+         if (energyBudgetOn) then
+           call mpas_pool_get_array(harmonicAnalysisAMPool, 'velocityRHSVector', velocityRHSVector)
+           call mpas_pool_get_array(harmonicAnalysisAMPool, 'forcingRHSVector', forcingRHSVector)
+           call mpas_pool_get_array(harmonicAnalysisAMPool, 'bottomPressureRHSVector', bottomPressureRHSVector)
+           call mpas_pool_get_array(harmonicAnalysisAMPool, 'bottomDragEnergyLossSum', bottomDragEnergyLossSum)
+           call mpas_pool_get_array(harmonicAnalysisAMPool, 'topDragEnergyLossSum', topDragEnergyLossSum)
+           call mpas_pool_get_array(harmonicAnalysisAMPool, 'topoWaveDragEnergyLossSum', topoWaveDragEnergyLossSum)
+           call mpas_pool_get_array(harmonicAnalysisAMPool, 'energyLossSampleCount', energyLossSampleCount)
+           if (.not. config_do_restart) then
+             velocityRHSVector = 0.0_RKIND
+             forcingRHSVector = 0.0_RKIND
+             bottomPressureRHSVector = 0.0_RKIND
+             bottomDragEnergyLossSum = 0.0_RKIND
+             topDragEnergyLossSum = 0.0_RKIND
+             topoWaveDragEnergyLossSum = 0.0_RKIND
+             energyLossSampleCount = 0.0_RKIND
+           end if
+           call mpas_log_write('harmonicAnalysisAM: energy budget fields enabled; ' // &
+                'samples carried in from restart: $r', realArgs=(/ energyLossSampleCount /))
          end if
 
          do iCon = 1,nAnalysisConstituents  
@@ -332,6 +377,19 @@ contains
       real (kind=RKIND), dimension(:),   pointer :: P1Amplitude
       real (kind=RKIND), dimension(:),   pointer :: P1Phase
 
+      integer, pointer :: nEdgesSolve
+      real (kind=RKIND), dimension(:,:), pointer :: velocityRHSVector, forcingRHSVector
+      real (kind=RKIND), dimension(:,:), pointer :: bottomPressureRHSVector
+      real (kind=RKIND), dimension(:),   pointer :: bottomDragEnergyLossSum, topDragEnergyLossSum
+      real (kind=RKIND), dimension(:),   pointer :: topoWaveDragEnergyLossSum
+      real (kind=RKIND), dimension(:),   pointer :: bottomDragEnergyLossMean, topDragEnergyLossMean
+      real (kind=RKIND), dimension(:),   pointer :: topoWaveDragEnergyLossMean
+      real (kind=RKIND), dimension(:,:), pointer :: barotropicVelocityAmplitude, barotropicVelocityPhase
+      real (kind=RKIND), dimension(:,:), pointer :: tidalForcingAmplitude, tidalForcingPhase
+      real (kind=RKIND), dimension(:,:), pointer :: baroclinicBottomPressureAmplitude
+      real (kind=RKIND), dimension(:,:), pointer :: baroclinicBottomPressurePhase
+      real (kind=RKIND), pointer :: energyLossSampleCount
+
       integer :: iCell
       integer :: iCon
       integer :: err_tmp
@@ -390,6 +448,13 @@ contains
                                                 sshDiff, &
                                                 leastSquaresRHSVector)
            deallocate(sshDiff)
+
+           if (energyBudgetOn) then
+             call harmonic_analysis_energy_update(block, statePool, harmonicAnalysisAMPool, &
+                                                  timeLevel, nAnalysisConstituents, time, &
+                                                  analysisConstituentFrequency, nCellsSolve)
+           end if
+
            call mpas_log_write('harmonicAnalysisAM update')
          end if
 
@@ -455,6 +520,64 @@ contains
                P1Phase(:) = decomposedConstituentPhase(iCon,:)
              endif
            enddo
+
+           if (energyBudgetOn) then
+             call mpas_pool_get_dimension(block % dimensions, 'nEdgesSolve', nEdgesSolve)
+             call mpas_pool_get_array(harmonicAnalysisAMPool, 'velocityRHSVector', velocityRHSVector)
+             call mpas_pool_get_array(harmonicAnalysisAMPool, 'forcingRHSVector', forcingRHSVector)
+             call mpas_pool_get_array(harmonicAnalysisAMPool, 'bottomPressureRHSVector', bottomPressureRHSVector)
+             call mpas_pool_get_array(harmonicAnalysisAMPool, 'barotropicVelocityAmplitude', barotropicVelocityAmplitude)
+             call mpas_pool_get_array(harmonicAnalysisAMPool, 'barotropicVelocityPhase', barotropicVelocityPhase)
+             call mpas_pool_get_array(harmonicAnalysisAMPool, 'tidalForcingAmplitude', tidalForcingAmplitude)
+             call mpas_pool_get_array(harmonicAnalysisAMPool, 'tidalForcingPhase', tidalForcingPhase)
+             call mpas_pool_get_array(harmonicAnalysisAMPool, 'baroclinicBottomPressureAmplitude', &
+                                      baroclinicBottomPressureAmplitude)
+             call mpas_pool_get_array(harmonicAnalysisAMPool, 'baroclinicBottomPressurePhase', &
+                                      baroclinicBottomPressurePhase)
+             call mpas_pool_get_array(harmonicAnalysisAMPool, 'bottomDragEnergyLossSum', bottomDragEnergyLossSum)
+             call mpas_pool_get_array(harmonicAnalysisAMPool, 'topDragEnergyLossSum', topDragEnergyLossSum)
+             call mpas_pool_get_array(harmonicAnalysisAMPool, 'topoWaveDragEnergyLossSum', topoWaveDragEnergyLossSum)
+             call mpas_pool_get_array(harmonicAnalysisAMPool, 'bottomDragEnergyLossMean', bottomDragEnergyLossMean)
+             call mpas_pool_get_array(harmonicAnalysisAMPool, 'topDragEnergyLossMean', topDragEnergyLossMean)
+             call mpas_pool_get_array(harmonicAnalysisAMPool, 'topoWaveDragEnergyLossMean', topoWaveDragEnergyLossMean)
+             call mpas_pool_get_array(harmonicAnalysisAMPool, 'energyLossSampleCount', energyLossSampleCount)
+
+             barotropicVelocityAmplitude = 0.0_RKIND
+             barotropicVelocityPhase = 0.0_RKIND
+             tidalForcingAmplitude = 0.0_RKIND
+             tidalForcingPhase = 0.0_RKIND
+             baroclinicBottomPressureAmplitude = 0.0_RKIND
+             baroclinicBottomPressurePhase = 0.0_RKIND
+
+             call harmonic_analysis_solve(nEdgesSolve, nAnalysisConstituents, &
+                                          leastSquaresLHSMatrix, velocityRHSVector, &
+                                          analysisConstituentNodalAmplitude, &
+                                          analysisConstituentNodalPhase, &
+                                          barotropicVelocityAmplitude, barotropicVelocityPhase)
+             call harmonic_analysis_solve(nCellsSolve, nAnalysisConstituents, &
+                                          leastSquaresLHSMatrix, forcingRHSVector, &
+                                          analysisConstituentNodalAmplitude, &
+                                          analysisConstituentNodalPhase, &
+                                          tidalForcingAmplitude, tidalForcingPhase)
+             call harmonic_analysis_solve(nCellsSolve, nAnalysisConstituents, &
+                                          leastSquaresLHSMatrix, bottomPressureRHSVector, &
+                                          analysisConstituentNodalAmplitude, &
+                                          analysisConstituentNodalPhase, &
+                                          baroclinicBottomPressureAmplitude, &
+                                          baroclinicBottomPressurePhase)
+
+             if (energyLossSampleCount > 0.0_RKIND) then
+               bottomDragEnergyLossMean(:) = bottomDragEnergyLossSum(:) / energyLossSampleCount
+               topDragEnergyLossMean(:) = topDragEnergyLossSum(:) / energyLossSampleCount
+               topoWaveDragEnergyLossMean(:) = topoWaveDragEnergyLossSum(:) / energyLossSampleCount
+             else
+               bottomDragEnergyLossMean(:) = 0.0_RKIND
+               topDragEnergyLossMean(:) = 0.0_RKIND
+               topoWaveDragEnergyLossMean(:) = 0.0_RKIND
+             end if
+             call mpas_log_write('harmonicAnalysisAM: energy budget solved from $r samples', &
+                                 realArgs=(/ energyLossSampleCount /))
+           end if
 
            call mpas_stream_mgr_write(domain % streamManager, streamID=config_AM_harmonicAnalysis_output_stream, forceWriteNow=.true., ierr=err_tmp)
 
@@ -565,6 +688,145 @@ contains
       err = 0
 
    end subroutine ocn_finalize_harmonic_analysis!}}}
+
+!***********************************************************************
+!
+!  routine harmonic_analysis_energy_update
+!
+!> \brief   Accumulate the energy-budget fields for one sample
+!> \details
+!>  Adds one sample of the barotropic velocity (edges), the tidal forcing
+!>  height and the baroclinic bottom pressure head (cells) to their
+!>  least-squares right-hand sides, using the same basis as SSH, and adds the
+!>  instantaneous drag energy losses to their running sums.
+!>
+!>  Forcing height: tidalPotentialEta (equilibrium tide with the body-tide
+!>  factor and ramp) plus SAL, i.e. exactly the height whose gradient drives
+!>  ocn_vel_tidal_potential_tend: pgf_sal with full SAL, otherwise
+!>  beta*(ssh + p_s/(rho0 g)), minus its value at the first sample.
+!>
+!>  Baroclinic bottom pressure head: sum_k (rho_k/rho0 - 1) h_k, the part of
+!>  (p_b - p_s)/(rho0 g) not accounted for by the column thickness, minus its
+!>  value at the first sample.
+!
+!-----------------------------------------------------------------------
+
+   subroutine harmonic_analysis_energy_update(block, statePool, harmonicAnalysisAMPool, &
+                                              timeLevel, nfreq, time, freq, nCellsSolve) !{{{
+
+      type (block_type), pointer :: block
+      type (mpas_pool_type), pointer :: statePool, harmonicAnalysisAMPool
+      integer, intent(in) :: timeLevel, nfreq, nCellsSolve
+      real (kind=RKIND), intent(in) :: time
+      real (kind=RKIND), dimension(:), intent(in) :: freq
+
+      type (mpas_pool_type), pointer :: forcingPool
+      integer, pointer :: nEdgesSolve
+      real (kind=RKIND), dimension(:),   pointer :: ssh, normalBarotropicVelocity, tidalPotentialEta
+      real (kind=RKIND), dimension(:,:), pointer :: layerThickness
+      real (kind=RKIND), dimension(:,:), pointer :: velocityRHSVector, forcingRHSVector
+      real (kind=RKIND), dimension(:,:), pointer :: bottomPressureRHSVector
+      real (kind=RKIND), dimension(:),   pointer :: baroclinicBottomPressureInit, tidalForcingInit
+      real (kind=RKIND), dimension(:),   pointer :: bottomDragEnergyLossSum, topDragEnergyLossSum
+      real (kind=RKIND), dimension(:),   pointer :: topoWaveDragEnergyLossSum
+      real (kind=RKIND), pointer :: energyLossSampleCount
+      real (kind=RKIND), dimension(:), allocatable :: fieldTmp
+      real (kind=RKIND) :: rho0gInv, beta
+      real (kind=RKIND) :: pHead, pMeanSum, colThick, bLayer
+      real (kind=RKIND), dimension(:), pointer :: sshInit
+      integer :: iCell, iEdge, k
+
+      call mpas_pool_get_dimension(block % dimensions, 'nEdgesSolve', nEdgesSolve)
+      call mpas_pool_get_subpool(block % structs, 'forcing', forcingPool)
+      call mpas_pool_get_array(statePool, 'ssh', ssh, timeLevel)
+      call mpas_pool_get_array(statePool, 'layerThickness', layerThickness, timeLevel)
+      call mpas_pool_get_array(statePool, 'normalBarotropicVelocity', normalBarotropicVelocity, timeLevel)
+
+      call mpas_pool_get_array(harmonicAnalysisAMPool, 'velocityRHSVector', velocityRHSVector)
+      call mpas_pool_get_array(harmonicAnalysisAMPool, 'forcingRHSVector', forcingRHSVector)
+      call mpas_pool_get_array(harmonicAnalysisAMPool, 'bottomPressureRHSVector', bottomPressureRHSVector)
+      call mpas_pool_get_array(harmonicAnalysisAMPool, 'baroclinicBottomPressureInit', baroclinicBottomPressureInit)
+      call mpas_pool_get_array(harmonicAnalysisAMPool, 'tidalForcingInit', tidalForcingInit)
+      call mpas_pool_get_array(harmonicAnalysisAMPool, 'bottomDragEnergyLossSum', bottomDragEnergyLossSum)
+      call mpas_pool_get_array(harmonicAnalysisAMPool, 'topDragEnergyLossSum', topDragEnergyLossSum)
+      call mpas_pool_get_array(harmonicAnalysisAMPool, 'topoWaveDragEnergyLossSum', topoWaveDragEnergyLossSum)
+      call mpas_pool_get_array(harmonicAnalysisAMPool, 'energyLossSampleCount', energyLossSampleCount)
+
+      ! --- barotropic velocity (only the split-explicit integrators carry it)
+      if (associated(normalBarotropicVelocity)) then
+         call update_least_squares_RHS_vector(nfreq, time, nEdgesSolve, freq, &
+                                              normalBarotropicVelocity, velocityRHSVector)
+      end if
+
+      ! --- tidal forcing height
+      allocate(fieldTmp(nCellsSolve))
+      fieldTmp(:) = 0.0_RKIND
+      if (config_use_tidal_potential_forcing) then
+         call mpas_pool_get_array(forcingPool, 'tidalPotentialEta', tidalPotentialEta)
+         rho0gInv = 1.0_RKIND / (rho_sw * gravity)
+         beta = config_self_attraction_and_loading_beta
+         do iCell = 1, nCellsSolve
+            if (config_use_self_attraction_loading) then
+               fieldTmp(iCell) = tidalPotentialEta(iCell) + pgf_sal(iCell)
+            else
+               fieldTmp(iCell) = tidalPotentialEta(iCell) &
+                               + beta*(ssh(iCell) + rho0gInv*surfacePressure(iCell))
+            end if
+         end do
+      end if
+      ! Remove the first-sample value: pgf_sal has a static part of order 1 m
+      ! that would otherwise leak into every constituent (see tidalForcingInit).
+      if (energyLossSampleCount == 0.0_RKIND) then
+         tidalForcingInit(1:nCellsSolve) = fieldTmp(:)
+      end if
+      fieldTmp(:) = fieldTmp(:) - tidalForcingInit(1:nCellsSolve)
+      call update_least_squares_RHS_vector(nfreq, time, nCellsSolve, freq, &
+                                           fieldTmp, forcingRHSVector)
+
+      ! --- baroclinic bottom pressure head, as used for internal-tide conversion:
+      !     p'(z)/(rho0 g) = int_z^top (sigma/rho0 - 1) dz', with sigma the
+      !     potential density (in-situ density also responds adiabatically to the
+      !     tidal surface load, a barotropic signal), and the depth mean removed:
+      !     q = p'(bottom) - (1/H_t) int p' dz.
+      !     In z-star the barotropic tide stretches every layer by H_t/H_0, and q
+      !     scales with it, so q*H_0/H_t removes the barotropic heave
+      !     (Kang & Fringer 2012); H_0 = H_t - (ssh - sshInit).
+      call mpas_pool_get_array(harmonicAnalysisAMPool, 'sshInit', sshInit)
+      do iCell = 1, nCellsSolve
+         pHead = 0.0_RKIND
+         pMeanSum = 0.0_RKIND
+         colThick = 0.0_RKIND
+         do k = minLevelCell(iCell), maxLevelCell(iCell)
+            bLayer = potentialDensity(k,iCell)/rho_sw - 1.0_RKIND
+            pMeanSum = pMeanSum + (pHead + 0.5_RKIND*bLayer*layerThickness(k,iCell)) &
+                                 * layerThickness(k,iCell)
+            pHead = pHead + bLayer*layerThickness(k,iCell)
+            colThick = colThick + layerThickness(k,iCell)
+         end do
+         if (colThick > 0.0_RKIND) then
+            fieldTmp(iCell) = (pHead - pMeanSum/colThick) &
+                            * max(colThick - (ssh(iCell) - sshInit(iCell)), 0.0_RKIND) / colThick
+         else
+            fieldTmp(iCell) = 0.0_RKIND
+         end if
+      end do
+      if (energyLossSampleCount == 0.0_RKIND) then
+         baroclinicBottomPressureInit(1:nCellsSolve) = fieldTmp(:)
+      end if
+      fieldTmp(:) = fieldTmp(:) - baroclinicBottomPressureInit(1:nCellsSolve)
+      call update_least_squares_RHS_vector(nfreq, time, nCellsSolve, freq, &
+                                           fieldTmp, bottomPressureRHSVector)
+      deallocate(fieldTmp)
+
+      ! --- drag energy losses
+      do iEdge = 1, nEdgesSolve
+         bottomDragEnergyLossSum(iEdge) = bottomDragEnergyLossSum(iEdge) + bottomDragEnergyLoss(iEdge)
+         topDragEnergyLossSum(iEdge) = topDragEnergyLossSum(iEdge) + topDragEnergyLoss(iEdge)
+         topoWaveDragEnergyLossSum(iEdge) = topoWaveDragEnergyLossSum(iEdge) + topoWaveDragEnergyLoss(iEdge)
+      end do
+      energyLossSampleCount = energyLossSampleCount + 1.0_RKIND
+
+   end subroutine harmonic_analysis_energy_update !}}}
 
 !***********************************************************************
 !

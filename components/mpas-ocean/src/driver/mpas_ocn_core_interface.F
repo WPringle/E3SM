@@ -131,6 +131,8 @@ module ocn_core_interface
       logical, pointer :: tidalPotentialForcingPKGActive
       logical, pointer :: vegetationDragPKGActive
       logical, pointer :: topographicWaveDragPKGActive
+      logical, pointer :: variableLoglawRoughnessPKGActive
+      logical, pointer :: config_use_variable_loglaw_roughness
       logical, pointer :: gofsCouplingPKGActive
       logical, pointer :: tidalVelocityFilterPKGActive
       logical, pointer :: inSituEOSActive
@@ -393,6 +395,15 @@ module ocn_core_interface
       call mpas_pool_get_config(configPool, 'config_use_topographic_wave_drag', config_use_topographic_wave_drag)
       if (config_use_topographic_wave_drag) then
          topographicWaveDragPKGActive = .true.
+      end if
+
+      !
+      ! test for per-cell log-law roughness, variableLoglawRoughnessPKG
+      !
+      call mpas_pool_get_package(packagePool, 'variableLoglawRoughnessPKGActive', variableLoglawRoughnessPKGActive)
+      call mpas_pool_get_config(configPool, 'config_use_variable_loglaw_roughness', config_use_variable_loglaw_roughness)
+      if (config_use_variable_loglaw_roughness) then
+         variableLoglawRoughnessPKGActive = .true.
       end if
 
       !

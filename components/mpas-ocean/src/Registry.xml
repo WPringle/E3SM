@@ -1197,6 +1197,10 @@
 					description="Dimensionless top drag coefficient, $c_{drag}$."
 					possible_values="any positive real, typically 1.0e-3"
 		/>
+		<nml_option name="config_use_variable_loglaw_roughness" type="logical" default_value=".false."
+					description="If true, the log-law bottom drag uses a per-cell roughness length bottomRoughness, read from the bottom_roughness input stream, instead of the scalar config_loglaw_bottom_roughness. The edge value is the mean of the two neighbouring cells. Only used with config_implicit_bottom_drag_type = 'loglaw'."
+					possible_values=".true. or .false."
+		/>
 		<nml_option name="config_loglaw_bottom_roughness" type="real" default_value="1.0e-3" units="m"
 					description="Bottom roughness, $z_0$, in meters."
 					possible_values="any positive real, typically 1.0e-3"
@@ -1881,6 +1885,7 @@
 		<package name="submeso" description="This package is for submesoscale eddy (MLE) variables, needed at resolutions greater than O(1km)"/>
 		<package name="tidalPotentialForcingPKG" description="This package controls variables required for tidal potential forcing"/>
 		<package name="topographicWaveDragPKG" description="This package controls variables required for topographic wave drag"/>
+		<package name="variableLoglawRoughnessPKG" description="Per-cell log-law bottom roughness, active when config_use_variable_loglaw_roughness is true"/>
 		<package name="gofsCouplingPKG" description="Variables for GOFS3.1 one-way coupling"/>
 		<package name="tidalVelocityFilterPKG" description="This package controls variables required for the 25-hour boxcar tidal velocity filter used by the topographic wave drag"/>
 		<package name="gotmPKG" description="This package is for GOTM variables, which are only needed when using GOTM for the vertical turbulence closure."/>
@@ -2538,6 +2543,16 @@
 			<var name="bed_slope_edges"/>
 			<var name="lonGradEdge"/>
 			<var name="latGradEdge"/>
+		</stream>
+
+		<stream name="bottom_roughness"
+				type="input"
+				input_interval="initial_only"
+				filename_template="bottom_roughness.nc"
+				runtime_format="single_file"
+				packages="variableLoglawRoughnessPKG"
+				mode="forward;analysis">
+			<var name="bottomRoughness"/>
 		</stream>
 
 		<stream name="gofs_coupling"
@@ -3601,6 +3616,10 @@
 			description="Bottom buoyancy frequencies from WOA 2013 data"
 			packages="topographicWaveDragPKG"
 		/>
+		<var name="bottomRoughness" type="real" dimensions="nCells" units="m"
+			description="Per-cell roughness length z0 for the log-law bottom drag (config_use_variable_loglaw_roughness)"
+			packages="variableLoglawRoughnessPKG"
+		/>
 		<var name="bathy_stddev" type="real" dimensions="nEdges" units="unitless"
 			description="Standard deviation of the bathymetry within a given cell"
 			packages="topographicWaveDragPKG"
@@ -3912,6 +3931,22 @@
 		     tidalPotentialForcingPKG, which left them unallocated but still
 		     retrieved whenever the wave drag was used without tidal potential
 		     forcing. -->
+		<!-- Instantaneous energy losses per unit area at edges, for the tidal energy
+		     budget of the harmonicAnalysis AM. Built from the edge-normal velocity,
+		     so they hold half of the full Cd |u| |u|^2: integrate over the domain
+		     as sum over edges of value * dcEdge * dvEdge (as for kinetic energy). Not packaged: they are three edge
+		     fields, and leaving them always allocated means the drag routines can
+		     write them without testing which packages are active. Zero where the
+		     corresponding drag is off. -->
+		<var name="bottomDragEnergyLoss" type="real" dimensions="nEdges Time" units="W m^-2"
+			description="Energy removed by implicit bottom drag, rho0 * sum_k Cd_k |u_k| u_k^2 over the layers the drag acts on (log-law drag only)"
+		/>
+		<var name="topDragEnergyLoss" type="real" dimensions="nEdges Time" units="W m^-2"
+			description="Energy removed by implicit ice-shelf top drag, rho0 * Cd_top * landIceEdgeFraction * |u| u^2 in the top layer (log-law drag only)"
+		/>
+		<var name="topoWaveDragEnergyLoss" type="real" dimensions="nEdges Time" units="W m^-2"
+			description="Energy removed by the topographic wave drag, rho0 * sum_k h_k a u_k over the layers it is spread over, with a the applied deceleration"
+		/>
 		<var name="temp_twd" type="real" dimensions="nEdges Time" units="m^2 s^-2"
 			description="Depth-integrated momentum sink per unit density from the topographic wave drag, C*u'. Multiplying by u' gives the energy per unit area and density removed from the barotropic tide."
 			packages="topographicWaveDragPKG"
